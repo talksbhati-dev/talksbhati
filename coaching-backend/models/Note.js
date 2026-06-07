@@ -9,6 +9,7 @@ const noteSchema = new mongoose.Schema({
   className: { type: String, required: true },
   tags: [String],
   downloads: { type: Number, default: 0 },
+  isVisible: { type: Boolean, default: true },   // admin can hide/show
   uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
 }, { timestamps: true });
 

@@ -121,16 +121,6 @@ export default function NotesAdminLogin() {
             {loading ? 'Signing in...' : 'Sign In to Admin'}
           </button>
         </form>
-
-        <div className="mt-5 p-3 rounded-xl text-center"
-          style={{ background: 'rgba(5,150,105,0.1)', border: '1px solid rgba(5,150,105,0.2)' }}>
-          <p className="text-xs text-gray-400">
-            Email: <span className="text-emerald-400">admin@talksbhati.com</span>
-          </p>
-          <p className="text-xs text-gray-400 mt-1">
-            Password: <span className="text-emerald-400">TalksBhati@123</span>
-          </p>
-        </div>
       </motion.div>
     </div>
   )

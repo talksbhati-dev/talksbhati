@@ -3,11 +3,11 @@ import { useNavigate, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   LogOut, Plus, Trash2, FileText, Download,
-  Search, X, Upload, BookOpen, Eye, Filter
+  Search, X, Upload, BookOpen, Eye, EyeOff, Filter
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
-import { getNotes, saveNote, deleteNote, generateId, fileToBase64 } from '../../utils/notesStore'
+import api from '../../utils/api'
 import logo from '../../assets/logo.png'
 
 const SUBJECTS = [
@@ -43,13 +43,20 @@ export default function NotesAdminPanel() {
   const [search, setSearch] = useState('')
   const [filterClass, setFilterClass] = useState('All')
   const [dragOver, setDragOver] = useState(false)
+  const [loadingNotes, setLoadingNotes] = useState(true)
+  const [togglingId, setTogglingId] = useState(null)
 
-  const loadNotes = () => setNotes(getNotes())
+  const loadNotes = () => {
+    setLoadingNotes(true)
+    api.get('/notes')
+      .then(res => setNotes(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setNotes([]))
+      .finally(() => setLoadingNotes(false))
+  }
 
   useEffect(() => { loadNotes() }, [])
 
   const handleLogout = () => { logout(); navigate('/notes-admin/login') }
-
   const openModal = () => { setForm(emptyForm); setFile(null); setShowModal(true) }
 
   const handleDrop = (e) => {
@@ -63,36 +70,48 @@ export default function NotesAdminPanel() {
     if (!file) return toast.error('Please select a PDF file')
     setUploading(true)
     try {
-      const fileData = await fileToBase64(file)
-      const note = {
-        _id: generateId(),
-        title: form.title,
-        description: form.description,
-        subject: form.subject,
-        className: form.className,
-        tags: form.tags ? form.tags.split(',').map(t => t.trim()).filter(Boolean) : [],
-        fileName: file.name,
-        fileData,          // base64 — used for download
-        fileUrl: null,     // no server URL
-        downloads: 0,
-        createdAt: new Date().toISOString(),
-      }
-      saveNote(note)
-      toast.success('Note uploaded successfully!')
+      const fd = new FormData()
+      fd.append('title', form.title)
+      fd.append('description', form.description)
+      fd.append('subject', form.subject)
+      fd.append('className', form.className)
+      fd.append('tags', form.tags)
+      fd.append('file', file)
+      await api.post('/notes', fd)
+      toast.success('Note uploaded!')
       setShowModal(false)
       loadNotes()
-    } catch {
-      toast.error('Upload failed. Please try again.')
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Upload failed')
     } finally {
       setUploading(false)
     }
   }
 
-  const handleDelete = (id, title) => {
+  const handleToggleVisibility = async (note) => {
+    setTogglingId(note._id)
+    try {
+      const res = await api.patch(`/notes/${note._id}/visibility`)
+      setNotes(prev => prev.map(n =>
+        n._id === note._id ? { ...n, isVisible: res.data.isVisible } : n
+      ))
+      toast.success(res.data.isVisible ? 'Note is now visible to students' : 'Note hidden from students')
+    } catch {
+      toast.error('Failed to update visibility')
+    } finally {
+      setTogglingId(null)
+    }
+  }
+
+  const handleDelete = async (id, title) => {
     if (!window.confirm(`Delete "${title}"?`)) return
-    deleteNote(id)
-    toast.success('Note deleted')
-    loadNotes()
+    try {
+      await api.delete(`/notes/${id}`)
+      toast.success('Note deleted')
+      loadNotes()
+    } catch {
+      toast.error('Delete failed')
+    }
   }
 
   const filtered = notes.filter(n => {
@@ -102,40 +121,35 @@ export default function NotesAdminPanel() {
     return matchSearch && matchClass
   })
 
+  const visibleCount = notes.filter(n => n.isVisible).length
+  const hiddenCount = notes.filter(n => !n.isVisible).length
   const totalDownloads = notes.reduce((s, n) => s + (n.downloads || 0), 0)
 
   return (
     <div className="min-h-screen flex" style={{ background: '#0f172a' }}>
 
       {/* ── Sidebar ── */}
-      <aside className="w-60 shrink-0 flex flex-col border-r hidden md:flex"
+      <aside className="w-60 shrink-0 flex-col border-r hidden md:flex"
         style={{ background: '#111827', borderColor: 'rgba(5,150,105,0.2)' }}>
-        {/* Logo */}
         <div className="p-5 border-b" style={{ borderColor: 'rgba(5,150,105,0.2)' }}>
           <div className="flex items-center gap-3">
-            <img src={logo} alt="TalksBhati Pharmacy" className="h-9 w-auto" />
+            <img src={logo} alt="TalksBhati" className="h-9 w-auto" />
             <div>
               <div className="text-white font-bold text-sm">TalksBhati</div>
               <div className="text-emerald-400 text-xs">Notes Admin</div>
             </div>
           </div>
         </div>
-
-        {/* Nav */}
         <nav className="flex-1 p-4 space-y-1">
           <div className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-white"
             style={{ background: 'rgba(5,150,105,0.2)', border: '1px solid rgba(5,150,105,0.3)' }}>
-            <BookOpen className="w-4 h-4 text-emerald-400" />
-            Notes Manager
+            <BookOpen className="w-4 h-4 text-emerald-400" /> Notes Manager
           </div>
           <Link to="/notes" target="_blank"
             className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <Eye className="w-4 h-4" />
-            View Public Page
+            <Eye className="w-4 h-4" /> View Public Page
           </Link>
         </nav>
-
-        {/* User */}
         <div className="p-4 border-t" style={{ borderColor: 'rgba(5,150,105,0.2)' }}>
           <div className="flex items-center gap-3 mb-3">
             <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold"
@@ -161,22 +175,22 @@ export default function NotesAdminPanel() {
         <header className="px-4 md:px-6 py-4 border-b flex items-center justify-between gap-3"
           style={{ background: '#111827', borderColor: 'rgba(5,150,105,0.2)' }}>
           <div className="flex items-center gap-3">
-            {/* Mobile logo */}
             <img src={logo} alt="" className="h-8 w-auto md:hidden" />
             <div>
               <h1 className="text-white font-bold text-base md:text-lg leading-tight">Notes Manager</h1>
-              <p className="text-gray-400 text-xs hidden sm:block">Upload and manage pharmacy study notes</p>
+              <p className="text-gray-400 text-xs hidden sm:block">
+                {visibleCount} visible · {hiddenCount} hidden
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <button onClick={openModal}
-              className="flex items-center gap-1.5 text-white text-sm font-semibold px-3 md:px-4 py-2 rounded-xl transition-all hover:opacity-90"
+              className="flex items-center gap-1.5 text-white text-sm font-semibold px-3 md:px-4 py-2 rounded-xl hover:opacity-90"
               style={{ background: 'linear-gradient(to right,#059669,#0d9488)' }}>
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Upload Note</span>
               <span className="sm:hidden">Upload</span>
             </button>
-            {/* Mobile logout */}
             <button onClick={handleLogout}
               className="md:hidden p-2 text-red-400 hover:bg-red-900/20 rounded-xl transition-colors">
               <LogOut className="w-4 h-4" />
@@ -185,23 +199,25 @@ export default function NotesAdminPanel() {
         </header>
 
         <main className="flex-1 overflow-auto p-4 md:p-6">
+
           {/* Stats */}
-          <div className="grid grid-cols-3 gap-3 md:gap-4 mb-6">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
             {[
-              { label: 'Total Notes', value: notes.length, icon: FileText, color: '#059669' },
-              { label: 'Downloads', value: totalDownloads, icon: Download, color: '#0d9488' },
-              { label: 'Programs', value: [...new Set(notes.map(n => n.className?.split(' ')[0]))].filter(Boolean).length || 0, icon: BookOpen, color: '#0891b2' },
+              { label: 'Total Notes', value: notes.length,  icon: FileText, color: '#059669' },
+              { label: 'Visible',     value: visibleCount,   icon: Eye,      color: '#0d9488' },
+              { label: 'Hidden',      value: hiddenCount,    icon: EyeOff,   color: '#d97706' },
+              { label: 'Downloads',   value: totalDownloads, icon: Download, color: '#0891b2' },
             ].map(({ label, value, icon: Icon, color }) => (
               <div key={label} className="rounded-2xl p-3 md:p-4 border"
                 style={{ background: '#1f2937', borderColor: 'rgba(75,85,99,0.4)' }}>
                 <div className="flex items-center gap-2 md:gap-3">
-                  <div className="w-8 h-8 md:w-9 md:h-9 rounded-xl flex items-center justify-center shrink-0"
+                  <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
                     style={{ background: `${color}20` }}>
                     <Icon className="w-4 h-4" style={{ color }} />
                   </div>
                   <div>
                     <div className="text-white font-bold text-lg leading-none">{value}</div>
-                    <div className="text-gray-400 text-xs mt-0.5 hidden sm:block">{label}</div>
+                    <div className="text-gray-400 text-xs mt-0.5">{label}</div>
                   </div>
                 </div>
               </div>
@@ -216,8 +232,7 @@ export default function NotesAdminPanel() {
                 className="w-full pl-9 pr-4 py-2.5 rounded-xl text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 style={{ background: '#1f2937', border: '1px solid rgba(75,85,99,0.5)' }}
                 placeholder="Search by title or subject..."
-                value={search} onChange={e => setSearch(e.target.value)}
-              />
+                value={search} onChange={e => setSearch(e.target.value)} />
             </div>
             <div className="flex items-center gap-2">
               <Filter className="w-4 h-4 text-gray-500 shrink-0" />
@@ -232,27 +247,50 @@ export default function NotesAdminPanel() {
           </div>
 
           {/* Notes list */}
-          {filtered.length === 0 ? (
+          {loadingNotes ? (
+            <div className="space-y-3">
+              {[...Array(4)].map((_, i) => (
+                <div key={i} className="h-16 rounded-2xl animate-pulse" style={{ background: '#1f2937' }} />
+              ))}
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="text-center py-20 text-gray-500">
               <FileText className="w-14 h-14 mx-auto mb-3 opacity-20" />
-              <p className="text-sm font-medium">
+              <p className="text-sm">
                 {notes.length === 0 ? 'No notes yet. Click "Upload Note" to add your first note!' : 'No notes match your search.'}
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {filtered.map((note, i) => (
                 <motion.div key={note._id}
                   initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.03 }}
-                  className="flex items-center gap-3 md:gap-4 p-4 rounded-2xl border group"
-                  style={{ background: '#1f2937', borderColor: 'rgba(75,85,99,0.4)' }}>
-                  <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                    style={{ background: 'rgba(5,150,105,0.15)' }}>
-                    <FileText className="w-5 h-5 text-emerald-400" />
+                  className="flex items-center gap-3 p-4 rounded-2xl border transition-all"
+                  style={{
+                    background: note.isVisible ? '#1f2937' : 'rgba(31,41,55,0.5)',
+                    borderColor: note.isVisible ? 'rgba(75,85,99,0.4)' : 'rgba(217,119,6,0.3)',
+                  }}>
+
+                  {/* Icon */}
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ background: note.isVisible ? 'rgba(5,150,105,0.15)' : 'rgba(217,119,6,0.15)' }}>
+                    <FileText className="w-4 h-4" style={{ color: note.isVisible ? '#34d399' : '#fbbf24' }} />
                   </div>
+
+                  {/* Info */}
                   <div className="flex-1 min-w-0">
-                    <div className="text-white font-medium text-sm truncate">{note.title}</div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-white font-medium text-sm truncate max-w-[200px] sm:max-w-none">
+                        {note.title}
+                      </span>
+                      {!note.isVisible && (
+                        <span className="text-xs px-2 py-0.5 rounded-full font-medium shrink-0"
+                          style={{ background: 'rgba(217,119,6,0.2)', color: '#fbbf24' }}>
+                          Hidden
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-1.5 mt-1">
                       <span className="text-xs px-2 py-0.5 rounded-full"
                         style={{ background: 'rgba(5,150,105,0.2)', color: '#34d399' }}>
@@ -264,15 +302,36 @@ export default function NotesAdminPanel() {
                       </span>
                     </div>
                   </div>
+
+                  {/* Downloads count */}
                   <div className="text-center shrink-0 hidden sm:block">
                     <div className="text-white text-sm font-semibold">{note.downloads || 0}</div>
                     <div className="text-gray-500 text-xs">downloads</div>
                   </div>
-                  <div className="text-gray-500 text-xs shrink-0 hidden lg:block">
-                    {new Date(note.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
-                  </div>
+
+                  {/* Visibility toggle */}
+                  <button
+                    onClick={() => handleToggleVisibility(note)}
+                    disabled={togglingId === note._id}
+                    title={note.isVisible ? 'Click to hide from students' : 'Click to show to students'}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all shrink-0 disabled:opacity-50"
+                    style={{
+                      background: note.isVisible ? 'rgba(5,150,105,0.15)' : 'rgba(217,119,6,0.15)',
+                      color: note.isVisible ? '#34d399' : '#fbbf24',
+                      border: `1px solid ${note.isVisible ? 'rgba(5,150,105,0.3)' : 'rgba(217,119,6,0.3)'}`,
+                    }}>
+                    {togglingId === note._id ? (
+                      <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                    ) : note.isVisible ? (
+                      <><Eye className="w-3.5 h-3.5" /><span className="hidden sm:inline">Visible</span></>
+                    ) : (
+                      <><EyeOff className="w-3.5 h-3.5" /><span className="hidden sm:inline">Hidden</span></>
+                    )}
+                  </button>
+
+                  {/* Delete */}
                   <button onClick={() => handleDelete(note._id, note.title)}
-                    className="p-2 rounded-xl text-red-400 hover:bg-red-900/30 transition-colors shrink-0 opacity-0 group-hover:opacity-100">
+                    className="p-2 rounded-xl text-red-400 hover:bg-red-900/30 transition-colors shrink-0">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </motion.div>
@@ -300,26 +359,25 @@ export default function NotesAdminPanel() {
               <div className="flex items-center justify-between mb-6">
                 <div>
                   <h2 className="text-white font-bold text-lg">Upload New Note</h2>
-                  <p className="text-gray-400 text-xs mt-0.5">Fill all details and attach the PDF file</p>
+                  <p className="text-gray-400 text-xs mt-0.5">Will be visible to students by default</p>
                 </div>
                 <button onClick={() => setShowModal(false)} disabled={uploading}
-                  className="text-gray-500 hover:text-white transition-colors p-1">
+                  className="text-gray-500 hover:text-white p-1">
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-4">
-                {/* Title */}
+
                 <div>
                   <label className="block text-xs font-medium text-gray-400 mb-1.5">Note Title *</label>
                   <input
                     className="w-full px-4 py-2.5 rounded-xl text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     style={{ background: '#1f2937', border: '1px solid rgba(75,85,99,0.5)' }}
-                    placeholder="e.g. Pharmaceutics – Theory (ER20-11T)"
+                    placeholder="e.g. Pharmaceutics – Theory (Unit 1)"
                     value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} required />
                 </div>
 
-                {/* Subject + Class */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-gray-400 mb-1.5">Subject *</label>
@@ -331,7 +389,7 @@ export default function NotesAdminPanel() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-gray-400 mb-1.5">Program / Semester *</label>
+                    <label className="block text-xs font-medium text-gray-400 mb-1.5">Program / Sem *</label>
                     <select
                       className="w-full px-3 py-2.5 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       style={{ background: '#1f2937', border: '1px solid rgba(75,85,99,0.5)' }}
@@ -341,7 +399,6 @@ export default function NotesAdminPanel() {
                   </div>
                 </div>
 
-                {/* Description */}
                 <div>
                   <label className="block text-xs font-medium text-gray-400 mb-1.5">Description</label>
                   <textarea
@@ -352,7 +409,6 @@ export default function NotesAdminPanel() {
                     value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
                 </div>
 
-                {/* Tags */}
                 <div>
                   <label className="block text-xs font-medium text-gray-400 mb-1.5">Tags (comma separated)</label>
                   <input
@@ -370,7 +426,7 @@ export default function NotesAdminPanel() {
                     onDragLeave={() => setDragOver(false)}
                     onDrop={handleDrop}
                     onClick={() => document.getElementById('fileInput').click()}
-                    className="relative cursor-pointer rounded-xl p-5 text-center transition-all"
+                    className="cursor-pointer rounded-xl p-5 text-center transition-all"
                     style={{
                       background: dragOver ? 'rgba(5,150,105,0.15)' : 'rgba(31,41,55,0.6)',
                       border: `2px dashed ${dragOver ? '#059669' : file ? '#059669' : 'rgba(75,85,99,0.6)'}`,
@@ -382,10 +438,10 @@ export default function NotesAdminPanel() {
                     {file ? (
                       <div className="flex items-center justify-center gap-2">
                         <FileText className="w-5 h-5 text-emerald-400 shrink-0" />
-                        <span className="text-emerald-400 text-sm font-medium truncate max-w-xs">{file.name}</span>
+                        <span className="text-emerald-400 text-sm truncate max-w-xs">{file.name}</span>
                         <button type="button"
                           onClick={e => { e.stopPropagation(); setFile(null) }}
-                          className="text-gray-500 hover:text-red-400 transition-colors ml-1 shrink-0">
+                          className="text-gray-500 hover:text-red-400 ml-1 shrink-0">
                           <X className="w-4 h-4" />
                         </button>
                       </div>
@@ -393,20 +449,19 @@ export default function NotesAdminPanel() {
                       <>
                         <Upload className="w-8 h-8 text-gray-500 mx-auto mb-2" />
                         <p className="text-gray-400 text-sm">
-                          Drag & drop file here, or <span className="text-emerald-400">click to browse</span>
+                          Drag & drop or <span className="text-emerald-400">click to browse</span>
                         </p>
-                        <p className="text-gray-600 text-xs mt-1">PDF, DOC, DOCX, PPT, PPTX supported</p>
+                        <p className="text-gray-600 text-xs mt-1">PDF, DOC, DOCX, PPT, PPTX</p>
                       </>
                     )}
                   </div>
                 </div>
 
-                {/* Submit */}
                 <button type="submit" disabled={uploading}
                   className="w-full flex items-center justify-center gap-2 text-white font-semibold py-3 rounded-xl transition-all disabled:opacity-60 hover:opacity-90"
                   style={{ background: 'linear-gradient(to right,#059669,#0d9488)' }}>
                   {uploading
-                    ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> Saving...</>
+                    ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> Uploading...</>
                     : <><Upload className="w-4 h-4" /> Upload Note</>}
                 </button>
               </form>
